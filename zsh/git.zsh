@@ -125,22 +125,25 @@ br_parent() {
   fi
 }
 
-br_name_by_issue() {
-  local ISSUE_NO=$1
-  local -a m
-  if ! [[ "$ISSUE_NO" =~ ^[0-9]+$ ]]; then
+# PR 番号から head ブランチ名を引く（要: gh）。フォークからの PR は origin に無いので対象外。
+br_name_by_pr() {
+  local PR_NO=$1 info
+  if ! [[ "$PR_NO" =~ ^[0-9]+$ ]]; then
     return 1
   fi
-  m=(${(f)"$(git branch --format='%(refname:short)' 2>/dev/null | command grep -F -- "$ISSUE_NO" 2>/dev/null)"})
-  if (( ${#m[@]} == 0 )); then
-    echo "gcb: no local branch name contains: $ISSUE_NO" >&2
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "gcb: gh not found, cannot look up PR #$PR_NO" >&2
     return 1
   fi
-  if (( ${#m[@]} > 1 )); then
-    echo "gcb: multiple branches match; specify branch name instead of issue number: ${m[*]}" >&2
+  if ! info=$(gh pr view "$PR_NO" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"' 2>/dev/null) || [[ -z "$info" ]]; then
+    echo "gcb: PR #$PR_NO not found" >&2
     return 1
   fi
-  print -r -- "$m[1]"
+  if [[ ${info%% *} == true ]]; then
+    echo "gcb: PR #$PR_NO is from a fork; use: gh pr checkout $PR_NO" >&2
+    return 1
+  fi
+  print -r -- "${info#* }"
 }
 
 gco_remote() {
@@ -198,7 +201,27 @@ gcb() {
 
   local BR_NAME CUR_BRANCH
   if [[ "$1" =~ ^[0-9]+$ ]]; then
-    BR_NAME=$(br_name_by_issue "$1")
+    # 数字は PR 番号として head ブランチ名を引き、確認してからチェックアウトする
+    BR_NAME=$(br_name_by_pr "$1") || return 1
+    if [[ "$BR_NAME" == "$(br_name)" ]]; then
+      echo "already on $BR_NAME"
+      return
+    fi
+    confirm_msg "Do you want to checkout PR #$1 ($BR_NAME)?"
+    if ! confirm; then
+      echo "canceled"
+      return 1
+    fi
+    if git show-ref -q --verify "refs/heads/$BR_NAME"; then
+      echo_execute "git checkout ${(q)BR_NAME}"
+      return
+    fi
+    # 未 fetch だと origin/<branch> が無く gco_remote できないので取り寄せる
+    if ! git show-ref -q --verify "refs/remotes/origin/$BR_NAME"; then
+      echo_execute "git fetch origin ${(q)BR_NAME}" || return 1
+    fi
+    gco_remote "$BR_NAME"
+    return
   else
     BR_NAME=$1
   fi
