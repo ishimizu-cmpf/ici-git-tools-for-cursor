@@ -370,8 +370,19 @@ gcherry-pick() {
   echo_execute "git cherry-pick -x ${(q)HASH}"
 }
 
+# 今のブランチの PR があればその URL、無ければ PR 作成用の compare URL を出す。
+# 引数は compare URL のマージ先（省略時は br_parent で推測）
 pr_url() {
   _igi_require_git_dir || return
+  local BR_NAME repo info
+  BR_NAME=$(br_name)
+  # origin のリポジトリに、このブランチを head とする PR があればそれを出す（フォークの同名ブランチは除く）
+  if [[ -n "$BR_NAME" ]] && command -v gh >/dev/null 2>&1 && repo=$(_igi_origin_repo) && [[ "$repo" == */*/* ]] &&
+    info=$(gh pr view "$BR_NAME" -R "$repo" --json url,isCrossRepository --jq '"\(.isCrossRepository) \(.url)"' 2>/dev/null) &&
+    [[ ${info%% *} == false ]]; then
+    print -r -- "${info#* }"
+    return
+  fi
   local BR_PARENT=${1:-$(br_parent)}
   if [[ -n "$BR_PARENT" ]]; then
     echo "$(git_url)/compare/$BR_PARENT...$(br_name)"
