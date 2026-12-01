@@ -125,6 +125,15 @@ br_parent() {
   fi
 }
 
+# origin の URL を gh -R に渡す HOST/OWNER/REPO 形式にする（引数で URL を渡すとそれを変換する）。
+# https://host/o/r(.git)、ssh://user@host(:port)/o/r(.git)、user@host:o/r(.git) に対応
+_igi_origin_repo() {
+  local url=${1:-$(git remote get-url origin 2>/dev/null)}
+  url=${url%/}
+  url=${url%.git}
+  print -r -- "$url" | sed -E 's#^[a-z+]+://##; s#^[^@/]+@##; s#^([^/:]+):([0-9]+/)?#\1/#'
+}
+
 # PR 番号から head ブランチ名を引く（要: gh）。フォークからの PR は origin に無いので対象外。
 br_name_by_pr() {
   local PR_NO=$1 info repo
@@ -136,7 +145,7 @@ br_name_by_pr() {
     return 1
   fi
   # gh repo set-default や GH_REPO が別リポジトリを指していても origin の PR を引く（HOST/OWNER/REPO 形式）
-  repo=$(git_url) && repo=${repo#https://}
+  repo=$(_igi_origin_repo)
   if [[ -z "$repo" || "$repo" != */*/* ]]; then
     echo "gcb: cannot determine origin repository" >&2
     return 1
@@ -147,7 +156,7 @@ br_name_by_pr() {
     return 1
   fi
   if [[ ${info%% *} == true ]]; then
-    echo "gcb: PR #$PR_NO is from a fork; use: gh pr checkout $PR_NO" >&2
+    echo "gcb: PR #$PR_NO is from a fork; use: gh pr checkout $PR_NO -R $repo" >&2
     return 1
   fi
   print -r -- "${info#* }"
