@@ -214,9 +214,10 @@ gcb() {
       return 1
     fi
     # PR の最新を見るため毎回取り寄せる（未 fetch だと origin/<branch> が無く gco_remote もできない）。
+    # --single-branch の clone でも origin/<branch> が作られるよう保存先を明示する。
     # ローカルが遅れていれば git checkout 自身が "Your branch is behind" を出す
     local fetched=1
-    echo_execute "git fetch origin ${(q)BR_NAME}" || fetched=0
+    echo_execute "git fetch origin ${(q):-+refs/heads/$BR_NAME:refs/remotes/origin/$BR_NAME}" || fetched=0
     if git show-ref -q --verify "refs/heads/$BR_NAME"; then
       echo_execute "git checkout ${(q)BR_NAME}"
       return
