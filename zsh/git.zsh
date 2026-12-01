@@ -371,16 +371,18 @@ gcherry-pick() {
 }
 
 # 今のブランチの PR があればその URL、無ければ PR 作成用の compare URL を出す。
-# 引数は compare URL のマージ先（省略時は br_parent で推測）
+# 引数でマージ先を渡したときは PR を探さず、そのマージ先への compare URL を出す（省略時は br_parent で推測）
 pr_url() {
   _igi_require_git_dir || return
-  local BR_NAME repo info
+  local BR_NAME repo url
   BR_NAME=$(br_name)
-  # origin のリポジトリに、このブランチを head とする PR があればそれを出す（フォークの同名ブランチは除く）
-  if [[ -n "$BR_NAME" ]] && command -v gh >/dev/null 2>&1 && repo=$(_igi_origin_repo) && [[ "$repo" == */*/* ]] &&
-    info=$(gh pr view "$BR_NAME" -R "$repo" --json url,isCrossRepository --jq '"\(.isCrossRepository) \(.url)"' 2>/dev/null) &&
-    [[ ${info%% *} == false ]]; then
-    print -r -- "${info#* }"
+  # origin のリポジトリでこのブランチを head とする PR を探す。gh pr view <branch> はフォークの同名ブランチの
+  # OPEN PR を優先してしまうので、一覧からフォークを除き、OPEN を優先・残りは新しい順に選ぶ
+  if [[ -z "$1" && -n "$BR_NAME" ]] && command -v gh >/dev/null 2>&1 && repo=$(_igi_origin_repo) && [[ "$repo" == */*/* ]] &&
+    url=$(gh pr list -R "$repo" --head "$BR_NAME" --state all --json number,url,state,isCrossRepository \
+      --jq '[.[] | select(.isCrossRepository | not)] | sort_by([(.state != "OPEN"), -.number]) | .[0].url // empty') &&
+    [[ -n "$url" ]]; then
+    print -r -- "$url"
     return
   fi
   local BR_PARENT=${1:-$(br_parent)}
