@@ -370,8 +370,28 @@ gcherry-pick() {
   echo_execute "git cherry-pick -x ${(q)HASH}"
 }
 
+# 今のブランチの PR があればその URL、無ければ PR 作成用の compare URL を出す。
+# 引数でマージ先を渡したときは PR を探さず、そのマージ先への compare URL を出す（省略時は br_parent で推測）
 pr_url() {
   _igi_require_git_dir || return
+  local BR_NAME repo owner_repo prs url
+  BR_NAME=$(br_name)
+  # origin のリポジトリでこのブランチを head とする PR を探す。gh pr view <branch> はフォークの同名ブランチの
+  # OPEN PR を優先し、gh pr list は既定で30件までしか取らないので、REST API で head=<owner>:<branch>
+  # （フォークを除く）の PR を全件ページングして取り、OPEN を優先・残りは番号の新しい順に選ぶ。
+  # 途中のページで失敗したら部分結果からは選ばず compare URL に戻す
+  if [[ -z "$1" && -n "$BR_NAME" ]] && command -v gh >/dev/null 2>&1 && repo=$(_igi_origin_repo) && [[ "$repo" == */*/* ]]; then
+    owner_repo=${repo#*/}
+    if prs=$(gh api --hostname "${repo%%/*}" -X GET "repos/$owner_repo/pulls" --paginate \
+      -f head="${owner_repo%%/*}:$BR_NAME" -f state=all -F per_page=100 \
+      --jq '.[] | "\(if .state == "open" then 0 else 1 end) \(.number) \(.html_url)"'); then
+      url=$(print -r -- "$prs" | sort -k1,1n -k2,2nr | head -1 | cut -d' ' -f3)
+    fi
+  fi
+  if [[ -n "$url" ]]; then
+    print -r -- "$url"
+    return
+  fi
   local BR_PARENT=${1:-$(br_parent)}
   if [[ -n "$BR_PARENT" ]]; then
     echo "$(git_url)/compare/$BR_PARENT...$(br_name)"
