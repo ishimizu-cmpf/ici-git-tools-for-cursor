@@ -126,7 +126,7 @@ br_history() {
   local branch_list=()
   local branch_dates=()
   local count=0
-  local max_display=20
+  local max_display=30
   # 必要な分だけ読み込む（表示件数の5倍程度、重複を考慮）
   local max_read=$((max_display * 5))
 
