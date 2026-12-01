@@ -135,8 +135,9 @@ br_name_by_pr() {
     echo "gcb: gh not found, cannot look up PR #$PR_NO" >&2
     return 1
   fi
-  if ! info=$(gh pr view "$PR_NO" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"' 2>/dev/null) || [[ -z "$info" ]]; then
-    echo "gcb: PR #$PR_NO not found" >&2
+  # gh のエラー（未ログイン・ネットワーク断・番号違い）は原因が分かるようそのまま出す
+  if ! info=$(gh pr view "$PR_NO" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"') || [[ -z "$info" ]]; then
+    echo "gcb: could not look up PR #$PR_NO" >&2
     return 1
   fi
   if [[ ${info%% *} == true ]]; then
@@ -212,14 +213,20 @@ gcb() {
       echo "canceled"
       return 1
     fi
+    # PR の最新を見るため毎回取り寄せる（未 fetch だと origin/<branch> が無く gco_remote もできない）
+    local fetched=1 behind
+    echo_execute "git fetch origin ${(q)BR_NAME}" || fetched=0
     if git show-ref -q --verify "refs/heads/$BR_NAME"; then
-      echo_execute "git checkout ${(q)BR_NAME}"
+      echo_execute "git checkout ${(q)BR_NAME}" || return
+      if (( fetched )); then
+        behind=$(git rev-list --count "HEAD..refs/remotes/origin/$BR_NAME" 2>/dev/null)
+        if (( behind > 0 )); then
+          echo "gcb: $BR_NAME is behind origin/$BR_NAME by $behind commit(s); run git pull"
+        fi
+      fi
       return
     fi
-    # 未 fetch だと origin/<branch> が無く gco_remote できないので取り寄せる
-    if ! git show-ref -q --verify "refs/remotes/origin/$BR_NAME"; then
-      echo_execute "git fetch origin ${(q)BR_NAME}" || return 1
-    fi
+    (( fetched )) || return 1
     gco_remote "$BR_NAME"
     return
   else
