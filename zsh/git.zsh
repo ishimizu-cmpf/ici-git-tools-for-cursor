@@ -127,7 +127,7 @@ br_parent() {
 
 # PR 番号から head ブランチ名を引く（要: gh）。フォークからの PR は origin に無いので対象外。
 br_name_by_pr() {
-  local PR_NO=$1 info
+  local PR_NO=$1 info repo
   if ! [[ "$PR_NO" =~ ^[0-9]+$ ]]; then
     return 1
   fi
@@ -135,8 +135,14 @@ br_name_by_pr() {
     echo "gcb: gh not found, cannot look up PR #$PR_NO" >&2
     return 1
   fi
+  # gh repo set-default や GH_REPO が別リポジトリを指していても origin の PR を引く（HOST/OWNER/REPO 形式）
+  repo=$(git_url) && repo=${repo#https://}
+  if [[ -z "$repo" || "$repo" != */*/* ]]; then
+    echo "gcb: cannot determine origin repository" >&2
+    return 1
+  fi
   # gh のエラー（未ログイン・ネットワーク断・番号違い）は原因が分かるようそのまま出す
-  if ! info=$(gh pr view "$PR_NO" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"') || [[ -z "$info" ]]; then
+  if ! info=$(gh pr view "$PR_NO" -R "$repo" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"') || [[ -z "$info" ]]; then
     echo "gcb: could not look up PR #$PR_NO" >&2
     return 1
   fi
@@ -213,14 +219,16 @@ gcb() {
       echo "canceled"
       return 1
     fi
-    # --single-branch の clone では fetch 対象にこのブランチを足す（upstream が設定され、遅れに気づけるように）
+    # PR の最新を見るため毎回取り寄せる。失敗したら古いローカルブランチへ切り替えずに止める。
+    # 保存先を明示するので --single-branch の clone でも origin/<branch> が作られる。
+    # ローカルが遅れていれば git checkout 自身が "Your branch is behind" を出す
     local REFSPEC="+refs/heads/$BR_NAME:refs/remotes/origin/$BR_NAME"
+    echo_execute "git fetch origin ${(q)REFSPEC}" || return 1
+    # --single-branch の clone では fetch 対象にこのブランチを足す（upstream が設定され、遅れに気づけるように）。
+    # fetch 成功後に足すので、消えたブランチが設定に残って以後の fetch を壊すことはない
     if ! git config --get-all remote.origin.fetch | command grep -qxF -e '+refs/heads/*:refs/remotes/origin/*' -e "$REFSPEC"; then
       echo_execute "git remote set-branches --add origin ${(q)BR_NAME}" || return 1
     fi
-    # PR の最新を見るため毎回取り寄せる。失敗したら古いローカルブランチへ切り替えずに止める。
-    # ローカルが遅れていれば git checkout 自身が "Your branch is behind" を出す
-    echo_execute "git fetch origin ${(q)REFSPEC}" || return 1
     if git show-ref -q --verify "refs/heads/$BR_NAME"; then
       echo_execute "git checkout ${(q)BR_NAME}"
     else
