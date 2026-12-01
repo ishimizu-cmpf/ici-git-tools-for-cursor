@@ -125,22 +125,41 @@ br_parent() {
   fi
 }
 
-br_name_by_issue() {
-  local ISSUE_NO=$1
-  local -a m
-  if ! [[ "$ISSUE_NO" =~ ^[0-9]+$ ]]; then
+# origin の URL を gh -R に渡す HOST/OWNER/REPO 形式にする（引数で URL を渡すとそれを変換する）。
+# https://host/o/r(.git)、ssh://user@host(:port)/o/r(.git)、user@host:o/r(.git) に対応
+_igi_origin_repo() {
+  local url=${1:-$(git remote get-url origin 2>/dev/null)}
+  url=${url%/}
+  url=${url%.git}
+  print -r -- "$url" | sed -E 's#^[a-z+]+://##; s#^[^@/]+@##; s#^([^/:]+):([0-9]+/)?#\1/#'
+}
+
+# PR 番号から head ブランチ名を引く（要: gh）。フォークからの PR は origin に無いので対象外。
+br_name_by_pr() {
+  local PR_NO=$1 info repo
+  if ! [[ "$PR_NO" =~ ^[0-9]+$ ]]; then
     return 1
   fi
-  m=(${(f)"$(git branch --format='%(refname:short)' 2>/dev/null | command grep -F -- "$ISSUE_NO" 2>/dev/null)"})
-  if (( ${#m[@]} == 0 )); then
-    echo "gcb: no local branch name contains: $ISSUE_NO" >&2
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "gcb: gh not found, cannot look up PR #$PR_NO" >&2
     return 1
   fi
-  if (( ${#m[@]} > 1 )); then
-    echo "gcb: multiple branches match; specify branch name instead of issue number: ${m[*]}" >&2
+  # gh repo set-default や GH_REPO が別リポジトリを指していても origin の PR を引く（HOST/OWNER/REPO 形式）
+  repo=$(_igi_origin_repo)
+  if [[ -z "$repo" || "$repo" != */*/* ]]; then
+    echo "gcb: cannot determine origin repository" >&2
     return 1
   fi
-  print -r -- "$m[1]"
+  # gh のエラー（未ログイン・ネットワーク断・番号違い）は原因が分かるようそのまま出す
+  if ! info=$(gh pr view "$PR_NO" -R "$repo" --json headRefName,isCrossRepository --jq '"\(.isCrossRepository) \(.headRefName)"') || [[ -z "$info" ]]; then
+    echo "gcb: could not look up PR #$PR_NO" >&2
+    return 1
+  fi
+  if [[ ${info%% *} == true ]]; then
+    echo "gcb: PR #$PR_NO is from a fork; use: gh pr checkout $PR_NO -R $repo" >&2
+    return 1
+  fi
+  print -r -- "${info#* }"
 }
 
 gco_remote() {
@@ -198,7 +217,33 @@ gcb() {
 
   local BR_NAME CUR_BRANCH
   if [[ "$1" =~ ^[0-9]+$ ]]; then
-    BR_NAME=$(br_name_by_issue "$1")
+    # 数字は PR 番号として head ブランチ名を引き、確認してからチェックアウトする
+    BR_NAME=$(br_name_by_pr "$1") || return 1
+    if [[ "$BR_NAME" == "$(br_name)" ]]; then
+      echo "already on $BR_NAME"
+      return
+    fi
+    confirm_msg "Do you want to checkout PR #$1 ($BR_NAME)?"
+    if ! confirm; then
+      echo "canceled"
+      return 1
+    fi
+    # PR の最新を見るため毎回取り寄せる。失敗したら古いローカルブランチへ切り替えずに止める。
+    # 保存先を明示するので --single-branch の clone でも origin/<branch> が作られる。
+    # ローカルが遅れていれば git checkout 自身が "Your branch is behind" を出す
+    local REFSPEC="+refs/heads/$BR_NAME:refs/remotes/origin/$BR_NAME"
+    echo_execute "git fetch origin ${(q)REFSPEC}" || return 1
+    # --single-branch の clone では fetch 対象にこのブランチを足す（upstream が設定され、遅れに気づけるように）。
+    # fetch 成功後に足すので、消えたブランチが設定に残って以後の fetch を壊すことはない
+    if ! git config --get-all remote.origin.fetch | command grep -qxF -e '+refs/heads/*:refs/remotes/origin/*' -e "$REFSPEC"; then
+      echo_execute "git remote set-branches --add origin ${(q)BR_NAME}" || return 1
+    fi
+    if git show-ref -q --verify "refs/heads/$BR_NAME"; then
+      echo_execute "git checkout ${(q)BR_NAME}"
+    else
+      gco_remote "$BR_NAME"
+    fi
+    return
   else
     BR_NAME=$1
   fi
