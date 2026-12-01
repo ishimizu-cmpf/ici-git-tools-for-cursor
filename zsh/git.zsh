@@ -213,17 +213,19 @@ gcb() {
       echo "canceled"
       return 1
     fi
-    # PR の最新を見るため毎回取り寄せる（未 fetch だと origin/<branch> が無く gco_remote もできない）。
-    # --single-branch の clone でも origin/<branch> が作られるよう保存先を明示する。
+    # --single-branch の clone では fetch 対象にこのブランチを足す（upstream が設定され、遅れに気づけるように）
+    local REFSPEC="+refs/heads/$BR_NAME:refs/remotes/origin/$BR_NAME"
+    if ! git config --get-all remote.origin.fetch | command grep -qxF -e '+refs/heads/*:refs/remotes/origin/*' -e "$REFSPEC"; then
+      echo_execute "git remote set-branches --add origin ${(q)BR_NAME}" || return 1
+    fi
+    # PR の最新を見るため毎回取り寄せる。失敗したら古いローカルブランチへ切り替えずに止める。
     # ローカルが遅れていれば git checkout 自身が "Your branch is behind" を出す
-    local fetched=1
-    echo_execute "git fetch origin ${(q):-+refs/heads/$BR_NAME:refs/remotes/origin/$BR_NAME}" || fetched=0
+    echo_execute "git fetch origin ${(q)REFSPEC}" || return 1
     if git show-ref -q --verify "refs/heads/$BR_NAME"; then
       echo_execute "git checkout ${(q)BR_NAME}"
-      return
+    else
+      gco_remote "$BR_NAME"
     fi
-    (( fetched )) || return 1
-    gco_remote "$BR_NAME"
     return
   else
     BR_NAME=$1
