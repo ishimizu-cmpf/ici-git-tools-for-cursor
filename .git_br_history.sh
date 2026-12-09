@@ -115,6 +115,9 @@ _br_history_print_branch_link() {
 #   br_history 3        # 3番目のブランチにチェックアウト
 #   gbh                 # 履歴を表示（エイリアス使用）
 br_history() {
+  # 呼び出し側の setopt（ksharrays など）に左右されないよう、関数内だけ zsh 標準のオプションに戻す
+  emulate -L zsh
+
   if ! is_git_dir; then
     echo "not a git directory"
     return 1
@@ -167,9 +170,8 @@ br_history() {
   # インデックス指定時は該当ブランチにチェックアウト
   if [[ -n "$br_index" ]]; then
     if [[ "$br_index" =~ ^[0-9]+$ ]] && [[ $br_index -ge 1 && $br_index -le ${#branch_list[@]} ]]; then
-      # 配列は新しいものから順（インデックス0が最新）
-      local array_index=$((br_index - 1))
-      local target_branch="${branch_list[$array_index]}"
+      # 配列は新しいものから順（zsh 標準どおりインデックス1が最新なので、表示番号をそのまま使う）
+      local target_branch="${branch_list[$br_index]}"
       if [[ -n "$target_branch" ]]; then
         git checkout "$target_branch"
       else
@@ -187,7 +189,8 @@ br_history() {
   echo "(current on $current_branch)"
 
   local display_count=1
-  for ((i=0; i<${#branch_list[@]}; i++)); do
+  local i
+  for ((i=1; i<=${#branch_list[@]}; i++)); do
     local br_name="${branch_list[$i]}"
     local br_date="${branch_dates[$i]}"
     local deleted_marker=""
